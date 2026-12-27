@@ -192,10 +192,15 @@ func (e *rubyExtractor) extractMethod(node *gotreesitter.Node, scopeQName string
 
 	qname := JoinQName(scopeQName, name)
 	if isSingletonMethod && receiver != "" && receiver != "self" {
-		qname = rubyTypeQName(scopeQName, receiver) + "::" + name
+		if lastRubyConstant(receiver) == lastRubyConstant(scopeQName) {
+			qname = JoinQName(scopeQName, name)
+		} else {
+			qname = rubyTypeQName(scopeQName, receiver) + "::" + name
+		}
 	} else if singletonReceiver != "" && singletonReceiver != "self" {
 		qname = rubyTypeQName(scopeQName, singletonReceiver) + "::" + name
 	}
+	// Singleton and instance methods with the same name currently share a QName.
 	params := extractRubyParams(node.ChildByFieldName("parameters", e.lang), e.src, e.lang)
 	fn := parser.ParsedFunction{
 		Name:          name,
@@ -235,6 +240,11 @@ func extractRubyParams(node *gotreesitter.Node, src []byte, lang *gotreesitter.L
 		}
 		if name == "" {
 			name = strings.TrimSpace(child.Text(src))
+		}
+		name = strings.TrimLeft(name, "*&")
+		name = strings.TrimSuffix(name, ":")
+		if colon := strings.IndexByte(name, ':'); colon >= 0 {
+			name = strings.TrimSpace(name[:colon])
 		}
 		if name != "" {
 			params = append(params, graph.Param{Name: name})

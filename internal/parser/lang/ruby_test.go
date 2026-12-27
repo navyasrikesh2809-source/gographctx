@@ -40,10 +40,20 @@ func TestRubyParserExtractsNamesImportsMixinsAndCalls(t *testing.T) {
 	src := []byte(`require "rails"
 require_relative "../lib/concerns/auditable"
 
+class Foo
+  def Foo.bar
+    new
+  end
+end
+
 module Billing
   module Auditable
     def audit(entry)
       record(entry)
+    end
+
+    def collect(*args, **kwargs, &block, key:)
+      process(args, kwargs, block, key)
     end
   end
 
@@ -113,6 +123,7 @@ end
 		"app/models::Billing::Invoice::load",
 		"app/models::Billing::Invoice::save!",
 		"app/models::Billing::Invoice::build",
+		"app/models::Foo::bar",
 		"app/models::Billing::SpecialInvoice::call",
 	} {
 		if _, ok := functionByQName[qname]; !ok {
@@ -127,6 +138,14 @@ end
 	}
 	if audit := functionByQName["app/models::Billing::Auditable::audit"]; len(audit.Params) != 1 || audit.Params[0].Name != "entry" {
 		t.Errorf("instance method params mismatch: %+v", audit)
+	}
+	if collect := functionByQName["app/models::Billing::Auditable::collect"]; len(collect.Params) != 4 ||
+		collect.Params[0].Name != "args" || collect.Params[1].Name != "kwargs" ||
+		collect.Params[2].Name != "block" || collect.Params[3].Name != "key" {
+		t.Errorf("splat, keyword, and block params should be normalized: %+v", collect.Params)
+	}
+	if functionByQName["app/models::Foo::bar"].QName != "app/models::Foo::bar" {
+		t.Errorf("explicit class receiver duplicated in QName: %+v", functionByQName["app/models::Foo::bar"])
 	}
 
 	imports := make(map[string]parser.ParsedImport, len(pf.Imports))
