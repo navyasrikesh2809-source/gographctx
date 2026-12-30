@@ -633,10 +633,14 @@ func (r *PythonResolver) resolveOneCall(
 
 		if target, viaBase, found := resolvePythonMethodOnHierarchy(rc, targetPkg, typeName, call.CalleeName, localClassesByName, bindings, modScope); found {
 			desc := "receiver type inferred: " + typeName + "." + call.CalleeName
+			tier := resolver.TierReceiverType
+			if recvType.Origin == resolver.OriginReturnType && recvType.Confidence < 0.85 {
+				tier = resolver.TierTypeNarrowed
+			}
 			if viaBase != "" {
 				desc = "receiver type inherited via " + viaBase + ": " + call.CalleeName
 			}
-			return makePythonResolvedCall(callerUID, call, target, resolver.TierReceiverType, desc, targetPkg), nil
+			return makePythonResolvedCall(callerUID, call, target, tier, desc, targetPkg), nil
 		}
 
 		if isExternalPythonPackage(targetPkg, bindings) || IsBuiltinOrExternalReceiver("python", typeName) || IsBuiltinOrExternalReceiver("python", recv) {
@@ -690,6 +694,43 @@ func (r *PythonResolver) resolveOneCall(
 		Tier:        resolver.TierUnresolved,
 		Reason:      "unresolved Python attribute call",
 	}
+}
+
+func lookupPythonPropertyType(rc *resolver.ResolutionContext, pf *parser.ParsedFile, clsQName, fieldName string) (resolver.TypeInfo, bool) {
+	if rc == nil || rc.View == nil || pf == nil || clsQName == "" || fieldName == "" {
+		return resolver.TypeInfo{}, false
+	}
+	for _, n := range rc.View.GetByQName(clsQName + "::" + fieldName) {
+		if n.Kind != graph.KindFunction || !isPythonPropertyGetter(n.Decorators) {
+			continue
+		}
+		confidence := float32(0.90)
+		if n.ReturnType == "" {
+			confidence = 0.78
+		}
+		cls, pkg, ok := inferTargetReturnOrClass(rc, n)
+		if !ok || cls.Name == "" {
+			continue
+		}
+		return resolver.TypeInfo{
+			Name:       cls.Name,
+			QName:      cls.QName,
+			Package:    pkg,
+			Origin:     resolver.OriginReturnType,
+			Confidence: confidence,
+			Line:       n.StartLine,
+		}, true
+	}
+	return resolver.TypeInfo{}, false
+}
+
+func isPythonPropertyGetter(decorators []string) bool {
+	for _, decorator := range decorators {
+		if strings.TrimSpace(decorator) == "property" {
+			return true
+		}
+	}
+	return false
 }
 
 type pySymbolBinding struct {

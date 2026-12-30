@@ -1332,6 +1332,9 @@ func lookupCrossFileFieldType(rc *resolver.ResolutionContext, cur resolver.TypeI
 					if info, ok := lookupPythonCrossFileSelfAttr(rc, pf, n.QName, fieldName); ok {
 						return info, true
 					}
+					if info, ok := lookupPythonPropertyType(rc, pf, n.QName, fieldName); ok {
+						return info, true
+					}
 				}
 			}
 		}
