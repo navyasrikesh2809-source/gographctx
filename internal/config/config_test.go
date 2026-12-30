@@ -39,6 +39,9 @@ func TestDefaultConfigAndLoadWithoutRCFile(t *testing.T) {
 	if !slices.Equal(cfg.Languages, DefaultLanguages) {
 		t.Fatalf("Languages = %v, want %v", cfg.Languages, DefaultLanguages)
 	}
+	if !slices.Contains(cfg.Languages, "ruby") {
+		t.Fatalf("default Languages = %v, want ruby enabled", cfg.Languages)
+	}
 }
 
 func TestLoadJSONAndKeyValueRCWithEnvPrecedence(t *testing.T) {
