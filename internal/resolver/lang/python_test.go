@@ -530,29 +530,58 @@ func TestPythonCrossFileSelfAttrChain(t *testing.T) {
 
 	batch, err := coord.ParseFiles(context.Background(), []parser.FileInput{
 		{
-			Path: "models.py",
+			Path: "base.py",
 			Source: []byte(`class Body:
     def read(self) -> str:
         return ""
 
-class Req:
+class PreparedRequest:
     def __init__(self):
         self.body = Body()
+
+class RequestBase:
+    def __init__(self):
+        self.prep = PreparedRequest()
+
+class BaseTransport:
+    def send(self) -> str:
+        return ""
+`),
+		},
+		{
+			Path: "models.py",
+			Source: []byte(`from base import BaseTransport, PreparedRequest, RequestBase
+
+class Request(RequestBase):
+    pass
 
 class EmptyReq:
     def __init__(self):
         self.body = None
+
+class Adapter(BaseTransport):
+    pass
+
+class Session:
+    def get_adapter(self):
+        return Adapter()
 `),
 		},
 		{
 			Path: "caller.py",
-			Source: []byte(`from models import Req, EmptyReq
+			Source: []byte(`from base import PreparedRequest
+from models import Request, EmptyReq, Session
 
 def go():
-    r = Req()
-    r.body.read()
+    prep = PreparedRequest()
+    prep.body.read()
+    r = Request()
+    r.prep.body.read()
     e = EmptyReq()
     e.body.read()
+    session = Session()
+    session.get_adapter().send()
+    unknown.prep.body.read()
 `),
 		},
 	})
@@ -580,17 +609,27 @@ def go():
 			if err != nil {
 				t.Fatalf("ResolveFile failed: %v", err)
 			}
-			foundRead := false
+			foundReads := map[uint32]string{
+				6:  "base::Body::read",
+				8:  "base::Body::read",
+				12: "base::BaseTransport::send",
+			}
 			for _, c := range fr.Resolved {
-				if c.Line == 7 {
-					t.Fatalf("negative: EmptyReq.body=None must NOT resolve e.body.read(): %+v", c)
+				for line, target := range foundReads {
+					if c.Line == line && c.TargetQName == target {
+						delete(foundReads, line)
+						if line == 12 &&
+							(c.Tier != resolver.TierTypeNarrowed || c.EdgeKind != graph.EdgeLikelyCalls) {
+							t.Fatalf("unannotated get_adapter() inference must emit TierTypeNarrowed/LIKELY_CALLS, got %+v", c)
+						}
+					}
 				}
-				if c.Line == 5 && c.TargetQName == "models::Body::read" {
-					foundRead = true
+				if c.TargetQName == "base::Body::read" && (c.Line == 10 || c.Line == 13) {
+					t.Fatalf("negative: None or untyped look-alike receiver must not resolve: %+v", c)
 				}
 			}
-			if !foundRead {
-				t.Fatalf("expected r.body.read() -> models::Body::read; resolved=%+v unresolved=%+v", fr.Resolved, fr.Unresolved)
+			if len(foundReads) > 0 {
+				t.Fatalf("missing chained or inherited attribute calls %+v; resolved=%+v unresolved=%+v", foundReads, fr.Resolved, fr.Unresolved)
 			}
 		}
 	})
