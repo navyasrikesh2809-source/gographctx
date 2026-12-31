@@ -275,10 +275,19 @@ func runServe(ctx context.Context, args []string, in io.Reader, out io.Writer, e
 	fs.SetOutput(errOut)
 	var cf commonFlags
 	var httpAddr string
+	httpOptions := mcp.HTTPOptions{AuthToken: os.Getenv("GGCTX_HTTP_TOKEN")}
 	registerCommonFlags(fs, &cf, "json")
 	fs.StringVar(&httpAddr, "http", "", "serve MCP over Streamable HTTP/SSE instead of stdio (e.g. 127.0.0.1:8765)")
-	if err := fs.Parse(reorderFlagsBeforeArgs(args, map[string]bool{"format": true, "config": true, "workers": true, "http": true})); err != nil {
+	fs.StringVar(&httpOptions.AuthToken, "auth-token", httpOptions.AuthToken, "require this bearer token for HTTP requests (default: GGCTX_HTTP_TOKEN)")
+	fs.BoolVar(&httpOptions.AllowInsecureRemote, "allow-insecure-remote", false, "allow non-loopback HTTP binds without authentication")
+	if err := fs.Parse(reorderFlagsBeforeArgs(args, map[string]bool{"format": true, "config": true, "workers": true, "http": true, "auth-token": true})); err != nil {
 		return 2
+	}
+	if strings.TrimSpace(httpAddr) != "" {
+		if err := mcp.ValidateHTTPListenAddr(httpAddr, httpOptions); err != nil {
+			_, _ = fmt.Fprintf(errOut, "%v\n", err)
+			return 2
+		}
 	}
 
 	target := "."
@@ -308,7 +317,7 @@ func runServe(ctx context.Context, args []string, in io.Reader, out io.Writer, e
 	})
 	srv := mcp.NewServer(handler, in, out, errOut)
 	if strings.TrimSpace(httpAddr) != "" {
-		if err := srv.ServeHTTP(ctx, httpAddr); err != nil {
+		if err := srv.ServeHTTPWithOptions(ctx, httpAddr, httpOptions); err != nil {
 			_, _ = fmt.Fprintf(errOut, "mcp http server error: %v\n", err)
 			return 1
 		}
@@ -327,11 +336,20 @@ func runWatch(ctx context.Context, args []string, in io.Reader, out io.Writer, e
 	var cf commonFlags
 	var noMCP bool
 	var httpAddr string
+	httpOptions := mcp.HTTPOptions{AuthToken: os.Getenv("GGCTX_HTTP_TOKEN")}
 	registerCommonFlags(fs, &cf, "text")
 	fs.BoolVar(&noMCP, "no-mcp", false, "run file watcher only without stdio MCP server")
 	fs.StringVar(&httpAddr, "http", "", "serve MCP over Streamable HTTP/SSE instead of stdio (e.g. 127.0.0.1:8765)")
-	if err := fs.Parse(reorderFlagsBeforeArgs(args, map[string]bool{"format": true, "config": true, "workers": true, "http": true})); err != nil {
+	fs.StringVar(&httpOptions.AuthToken, "auth-token", httpOptions.AuthToken, "require this bearer token for HTTP requests (default: GGCTX_HTTP_TOKEN)")
+	fs.BoolVar(&httpOptions.AllowInsecureRemote, "allow-insecure-remote", false, "allow non-loopback HTTP binds without authentication")
+	if err := fs.Parse(reorderFlagsBeforeArgs(args, map[string]bool{"format": true, "config": true, "workers": true, "http": true, "auth-token": true})); err != nil {
 		return 2
+	}
+	if strings.TrimSpace(httpAddr) != "" {
+		if err := mcp.ValidateHTTPListenAddr(httpAddr, httpOptions); err != nil {
+			_, _ = fmt.Fprintf(errOut, "%v\n", err)
+			return 2
+		}
 	}
 
 	target := "."
@@ -394,7 +412,7 @@ func runWatch(ctx context.Context, args []string, in io.Reader, out io.Writer, e
 		srv := mcp.NewServer(handler, in, out, errOut)
 		var srvErr error
 		if strings.TrimSpace(httpAddr) != "" {
-			srvErr = srv.ServeHTTP(watchCtx, httpAddr)
+			srvErr = srv.ServeHTTPWithOptions(watchCtx, httpAddr, httpOptions)
 		} else {
 			srvErr = srv.Serve(watchCtx)
 		}

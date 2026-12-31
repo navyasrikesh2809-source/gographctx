@@ -159,6 +159,42 @@ func TestCLICommandsEndToEnd(t *testing.T) {
 	}
 }
 
+func TestHTTPRemoteBindGuardAndTokenConfiguration(t *testing.T) {
+	missingRepo := filepath.Join(t.TempDir(), "missing")
+	for _, command := range []string{"serve", "watch"} {
+		t.Run(command+" rejects unauthenticated remote bind", func(t *testing.T) {
+			var out, errOut bytes.Buffer
+			code := run(context.Background(), []string{command, "--http", "0.0.0.0:8765", missingRepo}, nil, &out, &errOut)
+			if code != 2 || !strings.Contains(errOut.String(), "refusing non-loopback HTTP bind") {
+				t.Fatalf("remote bind result = (%d, %q), want a bind guard rejection", code, errOut.String())
+			}
+		})
+	}
+
+	tests := []struct {
+		name  string
+		env   string
+		flags []string
+	}{
+		{name: "environment token", env: "env-secret"},
+		{name: "flag token", flags: []string{"--auth-token", "flag-secret"}},
+		{name: "explicit insecure override", flags: []string{"--allow-insecure-remote"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name+" passes guard", func(t *testing.T) {
+			t.Setenv("GGCTX_HTTP_TOKEN", tt.env)
+			args := []string{"serve", "--http", "0.0.0.0:8765"}
+			args = append(args, tt.flags...)
+			args = append(args, missingRepo)
+			var out, errOut bytes.Buffer
+			code := run(context.Background(), args, nil, &out, &errOut)
+			if code == 2 || strings.Contains(errOut.String(), "refusing non-loopback HTTP bind") {
+				t.Fatalf("configuration was rejected by the bind guard: code=%d stderr=%q", code, errOut.String())
+			}
+		})
+	}
+}
+
 func TestQueryShorthandMapsAllNewTools(t *testing.T) {
 	repo := createCLIFixtureRepo(t)
 	files := map[string]string{

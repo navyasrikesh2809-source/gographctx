@@ -37,6 +37,11 @@ gographctx <command> [flags] [args]
 | `gographctx version` | Print `gographctx` CLI version and binary format version |
 | `gographctx completion <shell>` | Generate shell tab-completion scripts |
 
+When using `serve --http` or `watch --http`, set `--auth-token <token>` or
+`GGCTX_HTTP_TOKEN` to require an `Authorization: Bearer <token>` header. HTTP
+binds to loopback by default; non-loopback addresses are refused unless a token
+is configured or `--allow-insecure-remote` is explicitly supplied.
+
 ### Shell completion
 
 Generate a script for your shell. Completion suggests commands, MCP tool names
