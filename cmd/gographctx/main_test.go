@@ -1,8 +1,11 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"os"
@@ -13,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/roshankumar0036singh/gographctx/internal/storage"
 )
 
 func createCLIFixtureRepo(t *testing.T) string {
@@ -43,6 +48,31 @@ func main() {
 		}
 	}
 	return root
+}
+
+func writeSnapshotBundle(t *testing.T, path string, snapshot []byte) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("create test bundle: %v", err)
+	}
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: storage.SnapshotFileName, Mode: 0o600, Size: int64(len(snapshot))}); err != nil {
+		t.Fatalf("write bundle header: %v", err)
+	}
+	if _, err := tw.Write(snapshot); err != nil {
+		t.Fatalf("write bundle snapshot: %v", err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatalf("close bundle tar: %v", err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatalf("close bundle gzip: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close test bundle: %v", err)
+	}
 }
 
 func TestCLICommandsEndToEnd(t *testing.T) {
@@ -256,6 +286,7 @@ func unrelatedOrphan() {}
 			}
 		})
 	}
+
 }
 
 func TestQueryNewToolsRejectMissingRequiredArguments(t *testing.T) {
@@ -673,4 +704,90 @@ func TestRunDoctor(t *testing.T) {
 			t.Fatalf("expected unhealthy report on wal stat error: %+v", rep)
 		}
 	})
+}
+
+func TestIncompatibleSnapshotHintsAndDoctorReadOnly(t *testing.T) {
+	repo := createCLIFixtureRepo(t)
+	var idxOut, idxErr bytes.Buffer
+	if code := run(context.Background(), []string{"index", repo}, nil, &idxOut, &idxErr); code != 0 {
+		t.Fatalf("initial index failed (%d): %s", code, idxErr.String())
+	}
+
+	storeDir := filepath.Join(repo, ".ggctx")
+	snapshotPath := filepath.Join(storeDir, storage.SnapshotFileName)
+	snapshot, err := os.ReadFile(snapshotPath)
+	if err != nil {
+		t.Fatalf("read snapshot: %v", err)
+	}
+	binary.LittleEndian.PutUint32(snapshot[8:12], storage.FormatVersion+1)
+	if err := os.WriteFile(snapshotPath, snapshot, 0o600); err != nil {
+		t.Fatalf("write incompatible snapshot: %v", err)
+	}
+	originalSnapshot := bytes.Clone(snapshot)
+
+	walPath := filepath.Join(storeDir, storage.WALFileName)
+	if err := os.Remove(walPath); err != nil {
+		t.Fatalf("remove WAL before read-only doctor check: %v", err)
+	}
+
+	bundlePath := filepath.Join(t.TempDir(), "incompatible.tar.gz")
+	writeSnapshotBundle(t, bundlePath, snapshot)
+	importTarget := t.TempDir()
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "query", args: []string{"query", "find_symbol", "--path", repo}},
+		{name: "serve startup", args: []string{"serve", repo}},
+		{name: "watch startup", args: []string{"watch", "--no-mcp", repo}},
+		{name: "stats", args: []string{"stats", repo}},
+		{name: "export", args: []string{"export", repo, "--out", filepath.Join(t.TempDir(), "index.tar.gz")}},
+		{name: "import", args: []string{"import", bundlePath, importTarget}},
+		{name: "index without force", args: []string{"index", repo}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out, errOut bytes.Buffer
+			if code := run(context.Background(), tt.args, bytes.NewReader(nil), &out, &errOut); code == 0 {
+				t.Fatalf("expected incompatible snapshot to fail; stdout=%s", out.String())
+			}
+			for _, want := range []string{
+				"snapshot format version",
+				"supported versions:",
+				"gographctx index --force",
+			} {
+				if !strings.Contains(errOut.String(), want) {
+					t.Fatalf("error output missing %q: %s", want, errOut.String())
+				}
+			}
+		})
+	}
+
+	var doctorOut, doctorErr bytes.Buffer
+	if code := run(context.Background(), []string{"doctor", repo, "--format", "json"}, nil, &doctorOut, &doctorErr); code != 1 {
+		t.Fatalf("doctor should report incompatible snapshot (code=%d): %s", code, doctorErr.String())
+	}
+	var report doctorReport
+	if err := json.Unmarshal(doctorOut.Bytes(), &report); err != nil {
+		t.Fatalf("decode doctor report: %v\n%s", err, doctorOut.String())
+	}
+	if report.Healthy || report.Snapshot.Valid ||
+		!strings.Contains(report.Snapshot.Error, "snapshot format version") ||
+		!strings.Contains(report.Snapshot.Error, "gographctx index --force") {
+		t.Fatalf("doctor report should include the actionable version error: %+v", report.Snapshot)
+	}
+	if _, err := os.Stat(walPath); !os.IsNotExist(err) {
+		t.Fatalf("doctor must not create index.wal, stat err=%v", err)
+	}
+	if got, err := os.ReadFile(snapshotPath); err != nil || !bytes.Equal(got, originalSnapshot) {
+		t.Fatalf("doctor modified the incompatible snapshot: err=%v", err)
+	}
+
+	var forceOut, forceErr bytes.Buffer
+	if code := run(context.Background(), []string{"index", "--force", repo}, nil, &forceOut, &forceErr); code != 0 {
+		t.Fatalf("index --force should rebuild incompatible snapshot (%d): %s", code, forceErr.String())
+	}
+	if _, _, err := storage.ReadSnapshot(snapshotPath); err != nil {
+		t.Fatalf("rebuilt snapshot is still unreadable: %v", err)
+	}
 }

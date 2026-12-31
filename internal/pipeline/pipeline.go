@@ -250,6 +250,9 @@ func IndexRepository(ctx context.Context, repoPath string, cfg config.Config, op
 			} else if store != nil {
 				_ = store.Close()
 			}
+			if errors.Is(loadErr, storage.ErrVersionMismatch) {
+				return nil, loadErr
+			}
 		}
 		timings.Load = time.Since(loadStart)
 	}

@@ -7,6 +7,8 @@ import (
 	"hash/crc32"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/roshankumar0036singh/gographctx/internal/graph"
@@ -238,11 +240,30 @@ func TestSnapshotCorruptionAndAtomicWrite(t *testing.T) {
 
 	// Version mismatch -> ErrVersionMismatch
 	badVer := bytes.Clone(origBytes)
-	binary.LittleEndian.PutUint32(badVer[8:12], 99)
+	binary.LittleEndian.PutUint32(badVer[8:12], FormatVersion+1)
 	badVerPath := filepath.Join(dir, "bad_ver.ggctx")
 	mustWriteFile(t, badVerPath, badVer)
 	if _, _, err := ReadSnapshotDecode(badVerPath); !errors.Is(err, ErrVersionMismatch) {
 		t.Fatalf("expected ErrVersionMismatch, got %v", err)
+	} else {
+		for _, want := range []string{
+			"snapshot format version " + strconv.FormatUint(uint64(FormatVersion+1), 10),
+			"supported versions: " + strconv.FormatUint(uint64(FormatVersion), 10),
+			"gographctx index --force",
+		} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("version mismatch error missing %q: %v", want, err)
+			}
+		}
+	}
+
+	badWALVersion := (WALHeader{Magic: WALMagic, Version: FormatVersion + 1}).MarshalBinary()
+	if _, err := UnmarshalWALHeader(badWALVersion[:]); !errors.Is(err, ErrVersionMismatch) {
+		t.Fatalf("expected WAL ErrVersionMismatch, got %v", err)
+	} else if !strings.Contains(err.Error(), "WAL format version") ||
+		!strings.Contains(err.Error(), "supported versions: "+strconv.FormatUint(uint64(FormatVersion), 10)) ||
+		!strings.Contains(err.Error(), "gographctx index --force") {
+		t.Fatalf("WAL version mismatch error missing actionable details: %v", err)
 	}
 
 	// Truncated header -> ErrInvalidFormat

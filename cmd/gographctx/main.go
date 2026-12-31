@@ -161,6 +161,9 @@ func loadOrIndexGraph(ctx context.Context, repoRoot string, cfg config.Config, f
 			if store != nil {
 				_ = store.Close()
 			}
+			if errors.Is(loadErr, storage.ErrVersionMismatch) {
+				return nil, loadErr
+			}
 		}
 	}
 
