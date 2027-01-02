@@ -87,7 +87,7 @@ the current command.
 Run the appropriate command in your shell profile to enable completion in new sessions.
 
 ### Query Flags
-In addition to common flags below, `gographctx query` supports `--path <repo>` (default `.`), `--symbol <name|qname>`, `--file <relpath>`, `--target <path|package>` (`get_dependencies`), `--limit <n>` (mapped to `max_paths` for `trace_path` and `max_lines` for `get_symbol_source`), `--depth <n>` (`get_impact`, `get_hierarchy`, or `trace_path`), and `--args '<json>'`. `--from <symbol>` and `--to <symbol>` provide the `trace_path` endpoints. Positional shortcuts also accept `find_dead_code <file-pattern>`, `get_dependencies <target>`, and `trace_path <from-symbol> <to-symbol>`.
+In addition to common flags below, `gographctx query` supports `--path <repo>` (default `.`), `--symbol <name|qname>`, `--file <relpath>`, `--target <path|package>` (`get_dependencies`), `--limit <n>` (mapped to `max_paths` for `trace_path` and `max_lines` for `get_symbol_source`), `--depth <n>` (`get_impact`, `get_hierarchy`, or `trace_path`), `--min-confidence <0..1>` (`get_impact` or `trace_path`), and `--args '<json>'`. `--from <symbol>` and `--to <symbol>` provide the `trace_path` endpoints. Positional shortcuts also accept `find_dead_code <file-pattern>`, `get_dependencies <target>`, and `trace_path <from-symbol> <to-symbol>`.
 
 ### Resolution audit
 

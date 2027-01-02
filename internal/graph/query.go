@@ -68,10 +68,11 @@ const (
 
 // PathOptions configures bounded symbol-to-symbol path tracing.
 type PathOptions struct {
-	MaxDepth    int           // Defaults to defaultPathMaxDepth (6) when <= 0
-	MaxPaths    int           // Defaults to defaultMaxFindPaths (5) when <= 0
-	CertainOnly bool          // When true, follow only certain-tier edges
-	Scope       PathEdgeScope // PathScopeCalls (default) or PathScopeAll
+	MaxDepth      int           // Defaults to defaultPathMaxDepth (6) when <= 0
+	MaxPaths      int           // Defaults to defaultMaxFindPaths (5) when <= 0
+	CertainOnly   bool          // When true, follow only certain-tier edges
+	MinConfidence float32       // When > 0, follow only edges with confidence >= threshold
+	Scope         PathEdgeScope // PathScopeCalls (default) or PathScopeAll
 }
 
 // PathHop represents one traversed edge and its endpoints in a traced path.
@@ -109,10 +110,16 @@ const (
 
 // CallChainOptions configures bounded transitive call-chain traversal.
 type CallChainOptions struct {
-	Direction   CallDirection
-	MaxDepth    int
-	MaxPaths    int  // Defaults to defaultMaxCallPaths when <= 0
-	CertainOnly bool // When true, only follow certain-tier call edges
+	Direction     CallDirection
+	MaxDepth      int
+	MaxPaths      int     // Defaults to defaultMaxCallPaths when <= 0
+	CertainOnly   bool    // When true, only follow certain-tier call edges
+	MinConfidence float32 // When > 0, only follow edges with confidence >= threshold
+}
+
+// ImpactOptions configures transitive reverse-dependency traversal.
+type ImpactOptions struct {
+	MinConfidence float32 // When > 0, only follow edges with confidence >= threshold
 }
 
 // CallChainResult holds the chains discovered by CallChainWithOptions plus truncation metadata.
@@ -245,10 +252,18 @@ func (g *Graph) CallChainWithOptions(uid UID, opts CallChainOptions) CallChainRe
 }
 
 // ImpactAnalysis computes the transitive reverse-dependency blast radius of targetUID up to maxDepth hops.
-func (g *Graph) ImpactAnalysis(uid UID, maxDepth int) ImpactResult {
+func (g *Graph) ImpactAnalysis(uid UID, maxDepth int, minConfidence ...float32) ImpactResult {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	return g.impactAnalysisLocked(uid, maxDepth)
+	return g.impactAnalysisLocked(uid, maxDepth, minConfidence...)
+}
+
+// ImpactAnalysisWithOptions computes the transitive reverse-dependency blast
+// radius with optional confidence-threshold pushdown.
+func (g *Graph) ImpactAnalysisWithOptions(uid UID, maxDepth int, opts ImpactOptions) ImpactResult {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return g.impactAnalysisLocked(uid, maxDepth, opts.MinConfidence)
 }
 
 // Ancestors returns all base classes, embedded structs, and implemented interfaces reachable from uid.
@@ -344,8 +359,11 @@ func (v *ReadView) CallChain(uid UID, maxDepth int, dir CallDirection) [][]Edge 
 func (v *ReadView) CallChainWithOptions(uid UID, opts CallChainOptions) CallChainResult {
 	return v.g.callChainLocked(uid, opts)
 }
-func (v *ReadView) ImpactAnalysis(uid UID, maxDepth int) ImpactResult {
-	return v.g.impactAnalysisLocked(uid, maxDepth)
+func (v *ReadView) ImpactAnalysis(uid UID, maxDepth int, minConfidence ...float32) ImpactResult {
+	return v.g.impactAnalysisLocked(uid, maxDepth, minConfidence...)
+}
+func (v *ReadView) ImpactAnalysisWithOptions(uid UID, maxDepth int, opts ImpactOptions) ImpactResult {
+	return v.g.impactAnalysisLocked(uid, maxDepth, opts.MinConfidence)
 }
 func (v *ReadView) Ancestors(uid UID) []Node { return v.g.traverseHierarchyLocked(uid, true) }
 func (v *ReadView) Descendants(uid UID) []Node {
@@ -444,6 +462,9 @@ func (g *Graph) callChainLocked(uid UID, opts CallChainOptions) CallChainResult 
 			if !e.alive() || !e.kind.IsCall() {
 				continue
 			}
+			if opts.MinConfidence > 0 && e.tier.Confidence() < opts.MinConfidence {
+				continue
+			}
 			if opts.CertainOnly && !e.tier.IsCertain() {
 				continue
 			}
@@ -528,9 +549,13 @@ func (g *Graph) sortEdgeIDsForTraversal(eids []uint32, dir CallDirection) {
 	})
 }
 
-func (g *Graph) impactAnalysisLocked(uid UID, maxDepth int) ImpactResult {
+func (g *Graph) impactAnalysisLocked(uid UID, maxDepth int, minConfidence ...float32) ImpactResult {
 	if maxDepth < 0 {
 		maxDepth = 0
+	}
+	threshold := float32(0)
+	if len(minConfidence) > 0 {
+		threshold = minConfidence[0]
 	}
 	res := ImpactResult{MaxDepth: maxDepth}
 	if !g.init || uid.IsZero() || maxDepth == 0 {
@@ -547,8 +572,8 @@ func (g *Graph) impactAnalysisLocked(uid UID, maxDepth int) ImpactResult {
 	// Pass 1: shortest paths using only certain dependency edges.
 	// Pass 2: shortest paths across all dependency edges to capture likely-only impacts & all direct callers.
 	// Certain paths strictly supersede shorter likely-only paths without frontier-order sensitivity.
-	certainState := g.runImpactBFS(startID, maxDepth, true)
-	allState := g.runImpactBFS(startID, maxDepth, false)
+	certainState := g.runImpactBFS(startID, maxDepth, true, threshold)
+	allState := g.runImpactBFS(startID, maxDepth, false, threshold)
 
 	res.DirectCallers = len(allState.directCallers)
 	if len(allState.viaEdges) == 0 {
@@ -616,7 +641,7 @@ type impactBFSState struct {
 	directCallers map[uint32]struct{}
 }
 
-func (g *Graph) runImpactBFS(startID uint32, maxDepth int, certainOnly bool) impactBFSState {
+func (g *Graph) runImpactBFS(startID uint32, maxDepth int, certainOnly bool, minConfidence float32) impactBFSState {
 	st := impactBFSState{
 		bestDepth:     map[uint32]int{startID: 0},
 		bestTier:      make(map[uint32]ResolutionTier),
@@ -631,6 +656,9 @@ func (g *Graph) runImpactBFS(startID uint32, maxDepth int, certainOnly bool) imp
 			for _, eid := range g.incoming[currID] {
 				e := &g.edges[eid]
 				if !e.alive() || !e.kind.IsDependency() {
+					continue
+				}
+				if minConfidence > 0 && e.tier.Confidence() < minConfidence {
 					continue
 				}
 				if certainOnly && !e.tier.IsCertain() {
@@ -880,6 +908,9 @@ func (g *Graph) findPathLocked(sourceUID, targetUID UID, opts PathOptions) PathR
 
 	edgeEligible := func(e *edgeEntry) bool {
 		if !e.alive() {
+			return false
+		}
+		if opts.MinConfidence > 0 && e.tier.Confidence() < opts.MinConfidence {
 			return false
 		}
 		if opts.CertainOnly && !e.tier.IsCertain() {

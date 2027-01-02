@@ -516,6 +516,83 @@ func TestHierarchyAndMethodOverrides(t *testing.T) {
 	}
 }
 
+func TestConfidenceThresholdPushdownBoundaries(t *testing.T) {
+	g, uids := buildQueryTestGraph(t)
+
+	thresholds := []float32{-0.1, 0, TierSamePackage.Confidence(), 0.851, 1.0}
+	for _, threshold := range thresholds {
+		chain := g.CallChainWithOptions(uids["main"], CallChainOptions{
+			Direction:     DirectionCallees,
+			MaxDepth:      3,
+			MinConfidence: threshold,
+		})
+		for _, ch := range chain.Chains {
+			for _, edge := range ch {
+				if threshold > 0 && edge.Confidence() < threshold {
+					t.Fatalf("threshold %.2f leaked edge confidence %.2f: %+v", threshold, edge.Confidence(), edge)
+				}
+			}
+		}
+
+		path := g.FindPath(uids["main"], uids["execSQL"], PathOptions{
+			MaxDepth:      5,
+			MaxPaths:      5,
+			MinConfidence: threshold,
+		})
+		for _, p := range path.Paths {
+			for _, hop := range p.Hops {
+				if threshold > 0 && hop.Edge.Confidence() < threshold {
+					t.Fatalf("threshold %.2f leaked path edge confidence %.2f: %+v", threshold, hop.Edge.Confidence(), hop.Edge)
+				}
+			}
+		}
+
+		impact := g.ImpactAnalysis(uids["execSQL"], 3, threshold)
+		for _, imp := range impact.Impacted {
+			if threshold > 0 && imp.EffectiveTier.Confidence() < threshold {
+				t.Fatalf("threshold %.2f leaked impact tier confidence %.2f: %+v", threshold, imp.EffectiveTier.Confidence(), imp)
+			}
+		}
+	}
+
+	exact := g.FindPath(uids["main"], uids["execSQL"], PathOptions{
+		MaxDepth:      5,
+		MaxPaths:      5,
+		MinConfidence: 0.85,
+	})
+	if len(exact.Paths) != 1 || exact.Paths[0].Length != 3 || !exact.Paths[0].Certain {
+		t.Fatalf("0.85 boundary should retain exact 0.85+ certain path only: %+v", exact)
+	}
+
+	above := g.FindPath(uids["main"], uids["execSQL"], PathOptions{
+		MaxDepth:      5,
+		MaxPaths:      5,
+		MinConfidence: 0.851,
+	})
+	if len(above.Paths) != 1 || above.Paths[0].Length != 3 {
+		t.Fatalf("0.851 boundary unexpectedly retained weak path: %+v", above)
+	}
+
+	impact := g.ImpactAnalysisWithOptions(uids["execSQL"], 3, ImpactOptions{MinConfidence: 0.85})
+	if impact.TotalImpacted != 4 {
+		t.Fatalf("0.85 impact should exclude the likely audit branch; got %+v", impact)
+	}
+	for _, imp := range impact.Impacted {
+		if imp.EffectiveTier.Confidence() < 0.85 {
+			t.Fatalf("0.85 impact leaked low-confidence tier: %+v", imp)
+		}
+	}
+
+	highest := g.CallChainWithOptions(uids["main"], CallChainOptions{
+		Direction:     DirectionCallees,
+		MaxDepth:      3,
+		MinConfidence: 1.0,
+	})
+	if len(highest.Chains) != 0 {
+		t.Fatalf("1.0 threshold should prune call edges below 1.0: %+v", highest.Chains)
+	}
+}
+
 func TestFindPathShortestAndFiltered(t *testing.T) {
 	g, uids := buildQueryTestGraph(t)
 

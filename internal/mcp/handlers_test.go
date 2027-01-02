@@ -101,6 +101,10 @@ func TestAllSevenMCPToolHandlers(t *testing.T) {
 	if rImpact.Returned != 2 || rImpact.ConfidenceSummary.Certain != 1 || rImpact.ConfidenceSummary.Likely != 1 {
 		t.Fatalf("get_impact unexpected: %+v", rImpact)
 	}
+	rImpactThreshold := execTool("get_impact", `{"symbol":"pkg::Save","max_depth":3,"min_confidence":0.85}`)
+	if rImpactThreshold.Returned != 1 || rImpactThreshold.ConfidenceSummary.Certain != 1 {
+		t.Fatalf("get_impact min_confidence=0.85 should prune likely branch: %+v", rImpactThreshold)
+	}
 
 	// 5. file_outline (with include_private=false filtering out helper)
 	rOutline := execTool("file_outline", `{"file":"pkg/core.go","include_private":false}`)

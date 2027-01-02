@@ -221,7 +221,6 @@ func runIndex(ctx context.Context, args []string, out io.Writer, errOut io.Write
 		_, _ = fmt.Fprintln(errOut, err)
 		return 2
 	}
-
 	target := "."
 	if fs.NArg() > 0 {
 		target = fs.Arg(0)
@@ -459,6 +458,7 @@ func runQuery(ctx context.Context, args []string, out io.Writer, errOut io.Write
 	var cf commonFlags
 	var repoPath, rawArgsJSON, symbolArg, fileArg, targetArg, fromArg, toArg string
 	var limitArg, depthArg int
+	var minConfidenceArg float64
 	registerCommonFlags(fs, &cf, "json")
 	fs.StringVar(&repoPath, "path", ".", "repository root path")
 	fs.StringVar(&rawArgsJSON, "args", "", "JSON tool arguments object")
@@ -467,18 +467,23 @@ func runQuery(ctx context.Context, args []string, out io.Writer, errOut io.Write
 	fs.StringVar(&targetArg, "target", "", "get_dependencies target path or package")
 	fs.IntVar(&limitArg, "limit", 0, "max results")
 	fs.IntVar(&depthArg, "depth", 0, "max traversal depth (get_impact, get_hierarchy, trace_path)")
+	fs.Float64Var(&minConfidenceArg, "min-confidence", 0, "minimum edge confidence (get_impact, trace_path)")
 	fs.StringVar(&fromArg, "from", "", "trace_path source symbol")
 	fs.StringVar(&toArg, "to", "", "trace_path target symbol")
 	if err := fs.Parse(reorderFlagsBeforeArgs(args, map[string]bool{
 		"format": true, "config": true, "workers": true, "path": true,
 		"args": true, "symbol": true, "file": true, "target": true, "limit": true, "depth": true,
-		"from": true, "to": true,
+		"from": true, "to": true, "min-confidence": true,
 	})); err != nil {
 		return 2
 	}
 	normFmt, err := validateFormat(cf.format)
 	if err != nil {
 		_, _ = fmt.Fprintln(errOut, err)
+		return 2
+	}
+	if minConfidenceArg < 0 || minConfidenceArg > 1 {
+		_, _ = fmt.Fprintln(errOut, "min-confidence must be between 0 and 1")
 		return 2
 	}
 	if fs.NArg() == 0 {
@@ -567,6 +572,9 @@ func runQuery(ctx context.Context, args []string, out io.Writer, errOut io.Write
 			if depthArg > 0 && (toolName == "get_impact" || toolName == "get_hierarchy") {
 				argMap["max_depth"] = depthArg
 			}
+			if minConfidenceArg > 0 && toolName == "get_impact" {
+				argMap["min_confidence"] = minConfidenceArg
+			}
 		case "find_dead_code":
 			if fileArg != "" {
 				argMap["file_pattern"] = fileArg
@@ -591,6 +599,9 @@ func runQuery(ctx context.Context, args []string, out io.Writer, errOut io.Write
 			}
 			if depthArg > 0 {
 				argMap["max_depth"] = depthArg
+			}
+			if minConfidenceArg > 0 {
+				argMap["min_confidence"] = minConfidenceArg
 			}
 		}
 		if limitArg > 0 {

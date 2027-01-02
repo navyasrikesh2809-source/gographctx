@@ -195,12 +195,12 @@ See [docs/benchmarks.md](docs/benchmarks.md) for full per-language tables, file-
 | `find_symbol` | Pattern/kind/file/language symbol lookup | `name`, `kind`, `file`, `language`, `exported_only`, `limit` |
 | `get_callers` | Direct callers with confidence tier & call sites | `symbol`, `file`, `include_likely`, `limit` |
 | `get_callees` | Direct callees with confidence tier & call sites | `symbol`, `file`, `include_likely`, `limit` |
-| `get_impact` | Transitive reverse-dependency blast radius | `symbol`, `file`, `max_depth`, `limit` |
+| `get_impact` | Transitive reverse-dependency blast radius | `symbol`, `file`, `max_depth`, `min_confidence`, `limit` |
 | `file_outline` | Structured imports, classes, functions, fields, vars | `file`, `include_private` |
 | `search_code` | Multi-filter query with cyclomatic complexity | `name_pattern`, `qname_pattern`, `kinds`, `min_complexity`, `max_complexity` |
 | `repo_overview` | Repo metrics, language mix & coverage summary | `include_top_complex`, `limit` |
 | `get_hierarchy` | Type inheritance/interface & method override hierarchy | `symbol`, `file`, `direction`, `max_depth`, `limit` |
-| `trace_path` | Shortest directed call/dependency paths between symbols | `from_symbol`, `to_symbol`, `max_depth`, `max_paths`, `edge_scope` |
+| `trace_path` | Shortest directed call/dependency paths between symbols | `from_symbol`, `to_symbol`, `max_depth`, `max_paths`, `min_confidence`, `edge_scope` |
 | `find_references` | All calls, types, field uses & hierarchy references | `symbol`, `file`, `kind_filter`, `include_likely`, `limit` |
 | `find_dead_code` | Potentially unused symbols with zero incoming edges | `file_pattern`, `kinds`, `exclude_exported`, `include_entrypoints`, `limit` |
 | `get_dependencies` | File/package import graph & circular import detection | `target`, `direction`, `include_external`, `detect_cycles`, `limit` |

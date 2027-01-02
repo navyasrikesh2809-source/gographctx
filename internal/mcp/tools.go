@@ -210,6 +210,13 @@ func AllToolDefinitions() []ToolDefinition {
 						"default":     3,
 						"description": "Maximum transitive caller traversal depth (default 3).",
 					},
+					"min_confidence": map[string]any{
+						"type":        "number",
+						"minimum":     0,
+						"maximum":     1,
+						"default":     0,
+						"description": "Optional minimum edge confidence threshold. Edges below the threshold are pruned during traversal (default 0).",
+					},
 					"limit": map[string]any{
 						"type":        "integer",
 						"minimum":     1,
@@ -420,6 +427,13 @@ func AllToolDefinitions() []ToolDefinition {
 						"type":        "boolean",
 						"default":     true,
 						"description": "Include Tier 7 LIKELY_CALLS edges (default true).",
+					},
+					"min_confidence": map[string]any{
+						"type":        "number",
+						"minimum":     0,
+						"maximum":     1,
+						"default":     0,
+						"description": "Optional minimum edge confidence threshold. Edges below the threshold are pruned during traversal (default 0).",
 					},
 					"edge_scope": map[string]any{
 						"type":        "string",

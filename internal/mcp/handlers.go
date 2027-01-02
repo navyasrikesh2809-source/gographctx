@@ -396,10 +396,11 @@ func (h *Handler) handleCallNeighbor(v *graph.ReadView, rawArgs json.RawMessage,
 
 func (h *Handler) handleGetImpact(v *graph.ReadView, rawArgs json.RawMessage) (ToolPayload, error) {
 	var args struct {
-		Symbol   string `json:"symbol"`
-		File     string `json:"file"`
-		MaxDepth int    `json:"max_depth"`
-		Limit    int    `json:"limit"`
+		Symbol        string  `json:"symbol"`
+		File          string  `json:"file"`
+		MaxDepth      int     `json:"max_depth"`
+		Limit         int     `json:"limit"`
+		MinConfidence float32 `json:"min_confidence"`
 	}
 	if err := decodeToolArgs(rawArgs, &args); err != nil {
 		return ToolPayload{}, err
@@ -413,6 +414,9 @@ func (h *Handler) handleGetImpact(v *graph.ReadView, rawArgs json.RawMessage) (T
 	}
 	if depth > maxImpactMaxDepth {
 		depth = maxImpactMaxDepth
+	}
+	if args.MinConfidence < 0 || args.MinConfidence > 1 {
+		return ToolPayload{}, fmt.Errorf("%w: min_confidence must be between 0 and 1", ErrInvalidArgs)
 	}
 	limit := clampLimit(args.Limit, defaultToolLimit, maxToolLimit)
 
@@ -434,7 +438,7 @@ func (h *Handler) handleGetImpact(v *graph.ReadView, rawArgs json.RawMessage) (T
 		}, nil
 	}
 
-	impact := v.ImpactAnalysis(target.UID, depth)
+	impact := v.ImpactAnalysis(target.UID, depth, args.MinConfidence)
 	items := make([]ImpactEntry, 0, len(impact.Impacted))
 	tiers := make([]graph.ResolutionTier, 0, len(impact.Impacted))
 	for _, imp := range impact.Impacted {
@@ -972,20 +976,24 @@ func (h *Handler) handleGetHierarchy(v *graph.ReadView, rawArgs json.RawMessage)
 
 func (h *Handler) handleTracePath(v *graph.ReadView, rawArgs json.RawMessage) (ToolPayload, error) {
 	var args struct {
-		FromSymbol    string `json:"from_symbol"`
-		ToSymbol      string `json:"to_symbol"`
-		FromFile      string `json:"from_file"`
-		ToFile        string `json:"to_file"`
-		MaxDepth      int    `json:"max_depth"`
-		MaxPaths      int    `json:"max_paths"`
-		IncludeLikely *bool  `json:"include_likely"`
-		EdgeScope     string `json:"edge_scope"`
+		FromSymbol    string  `json:"from_symbol"`
+		ToSymbol      string  `json:"to_symbol"`
+		FromFile      string  `json:"from_file"`
+		ToFile        string  `json:"to_file"`
+		MaxDepth      int     `json:"max_depth"`
+		MaxPaths      int     `json:"max_paths"`
+		IncludeLikely *bool   `json:"include_likely"`
+		EdgeScope     string  `json:"edge_scope"`
+		MinConfidence float32 `json:"min_confidence"`
 	}
 	if err := decodeToolArgs(rawArgs, &args); err != nil {
 		return ToolPayload{}, err
 	}
 	if strings.TrimSpace(args.FromSymbol) == "" || strings.TrimSpace(args.ToSymbol) == "" {
 		return ToolPayload{}, fmt.Errorf("%w: from_symbol and to_symbol are required", ErrInvalidArgs)
+	}
+	if args.MinConfidence < 0 || args.MinConfidence > 1 {
+		return ToolPayload{}, fmt.Errorf("%w: min_confidence must be between 0 and 1", ErrInvalidArgs)
 	}
 
 	depth := args.MaxDepth
@@ -1047,10 +1055,11 @@ func (h *Handler) handleTracePath(v *graph.ReadView, rawArgs json.RawMessage) (T
 	}
 
 	pr := v.FindPath(srcNode.UID, tgtNode.UID, graph.PathOptions{
-		MaxDepth:    depth,
-		MaxPaths:    maxPaths,
-		CertainOnly: !includeLikely,
-		Scope:       scope,
+		MaxDepth:      depth,
+		MaxPaths:      maxPaths,
+		CertainOnly:   !includeLikely,
+		Scope:         scope,
+		MinConfidence: args.MinConfidence,
 	})
 
 	paths := make([]TracedPathSummary, 0, len(pr.Paths))

@@ -296,6 +296,11 @@ func unrelatedOrphan() {}
 			want: `"max_depth": 2`,
 		},
 		{
+			name: "get_impact confidence threshold",
+			args: []string{"get_impact", "--symbol", "pkg::Save", "--min-confidence", "0.85"},
+			want: `"confidence_summary"`,
+		},
+		{
 			name: "get_dependencies target flag",
 			args: []string{"get_dependencies", "--target", "pkg"},
 			want: `"target": "pkg"`,

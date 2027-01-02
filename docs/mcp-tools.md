@@ -84,6 +84,7 @@ Compute transitive reverse-dependency blast radius via BFS up to `max_depth` hop
 | `symbol` | `string` | **Yes** | Target symbol name, `qualified_name`, or 32-char UID hex |
 | `file` | `string` | No | Optional disambiguating file path |
 | `max_depth` | `integer` | No | Max traversal hops `1..10` (default `3`) |
+| `min_confidence` | `number` | No | Minimum edge confidence `0..1`; prunes weaker edges during traversal (default `0`) |
 | `limit` | `integer` | No | Max impacted entries `1..200` (default `50`) |
 
 ---
@@ -165,6 +166,7 @@ Trace directed paths between two symbols, ordered from shortest to longest (may 
 | `max_depth` | `integer` | No | Maximum hops `1..12` (default `6`) |
 | `max_paths` | `integer` | No | Maximum paths `1..20` (default `5`) |
 | `include_likely` | `boolean` | No | Include likely call edges (default `true`) |
+| `min_confidence` | `number` | No | Minimum edge confidence `0..1`; prunes weaker edges during traversal (default `0`) |
 | `edge_scope` | `string` | No | `calls` or `all` dependency edges (default `calls`) |
 
 Example arguments:
