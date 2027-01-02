@@ -273,6 +273,235 @@ Example arguments:
 }
 ```
 
+## Verified CLI Query Examples
+
+Run these commands from the repository root. Each JSON excerpt is trimmed from the command's `data` response. All nine commands exited with code `0` against the GoGraphCtx repository at the `staging` base.
+
+### `get_impact`
+
+```sh
+gographctx query get_impact runQuery --file cmd/gographctx/main.go --depth 2 --limit 1 --path . --format json
+```
+
+```json
+{
+  "target": {
+    "qualified_name": "cmd/gographctx::runQuery",
+    "file": "cmd/gographctx/main.go"
+  },
+  "impacted": [
+    {
+      "symbol": {
+        "qualified_name": "cmd/gographctx::run"
+      },
+      "depth": 1,
+      "via": [
+        "cmd/gographctx::run"
+      ]
+    }
+  ],
+  "total_impacted": 22
+}
+```
+
+### `trace_path`
+
+```sh
+gographctx query trace_path --from cmd/gographctx::main --to cmd/gographctx::runQuery --depth 3 --limit 1 --path . --format json
+```
+
+```json
+{
+  "found": true,
+  "reachable": true,
+  "paths": [
+    {
+      "length": 2,
+      "certain": true,
+      "hops": [
+        {
+          "from": {
+            "qualified_name": "cmd/gographctx::main"
+          },
+          "to": {
+            "qualified_name": "cmd/gographctx::run"
+          },
+          "edge_kind": "CALLS"
+        },
+        {
+          "from": {
+            "qualified_name": "cmd/gographctx::run"
+          },
+          "to": {
+            "qualified_name": "cmd/gographctx::runQuery"
+          },
+          "edge_kind": "CALLS"
+        }
+      ]
+    }
+  ]
+}
+```
+
+### `find_dead_code`
+
+```sh
+gographctx query find_dead_code --limit 2 --path . --format json
+```
+
+```json
+{
+  "symbols": [
+    {
+      "name": "cleanArtifactNames",
+      "kind": "Variable",
+      "file": "cmd/gographctx/clean_doctor.go"
+    },
+    {
+      "name": "commonCompletionFlags",
+      "kind": "Variable",
+      "file": "cmd/gographctx/completion.go"
+    }
+  ]
+}
+```
+
+These are candidates for review, not proof that the symbols can safely be removed.
+
+### `find_references`
+
+```sh
+gographctx query find_references --symbol runQuery --file cmd/gographctx/main.go --limit 1 --path . --format json
+```
+
+```json
+{
+  "found": true,
+  "target": {
+    "qualified_name": "cmd/gographctx::runQuery"
+  },
+  "references": [
+    {
+      "symbol": {
+        "qualified_name": "cmd/gographctx::run"
+      },
+      "edge_kind": "CALLS",
+      "tier": "local definition"
+    }
+  ]
+}
+```
+
+### `file_outline`
+
+```sh
+gographctx query file_outline --file cmd/gographctx/querypath.go --path . --format json
+```
+
+```json
+{
+  "file": "cmd/gographctx/querypath.go",
+  "module": "main",
+  "symbols": [
+    {
+      "name": "queryPath",
+      "kind": "Function",
+      "qualified_name": "cmd/gographctx::queryPath"
+    },
+    {
+      "name": "trimExtendedPrefix",
+      "kind": "Function",
+      "qualified_name": "cmd/gographctx::trimExtendedPrefix"
+    },
+    {
+      "name": "isWindowsAbs",
+      "kind": "Function",
+      "qualified_name": "cmd/gographctx::isWindowsAbs"
+    }
+  ]
+}
+```
+
+### `repo_overview`
+
+```sh
+gographctx query repo_overview --limit 1 --path . --format json
+```
+
+```json
+{
+  "file_count": 168,
+  "node_count": 5254,
+  "edge_count": 27948,
+  "resolution_coverage": 0.7433
+}
+```
+
+### `search_code`
+
+```sh
+gographctx query search_code --symbol runQuery --limit 1 --path . --format json
+```
+
+```json
+{
+  "results": [
+    {
+      "name": "runQuery",
+      "qualified_name": "cmd/gographctx::runQuery",
+      "file": "cmd/gographctx/main.go",
+      "complexity": 57
+    }
+  ]
+}
+```
+
+### `get_callers`
+
+```sh
+gographctx query get_callers --symbol runQuery --file cmd/gographctx/main.go --limit 1 --path . --format json
+```
+
+```json
+{
+  "target": {
+    "qualified_name": "cmd/gographctx::runQuery"
+  },
+  "callers": [
+    {
+      "symbol": {
+        "qualified_name": "cmd/gographctx::run"
+      },
+      "confidence": 0.98,
+      "tier": "local definition"
+    }
+  ]
+}
+```
+
+### `get_callees`
+
+```sh
+gographctx query get_callees --symbol runQuery --file cmd/gographctx/main.go --limit 1 --path . --format json
+```
+
+```json
+{
+  "target": {
+    "qualified_name": "cmd/gographctx::runQuery"
+  },
+  "callees": [
+    {
+      "symbol": {
+        "qualified_name": "cmd/gographctx::registerCommonFlags"
+      },
+      "confidence": 0.98,
+      "tier": "local definition"
+    }
+  ]
+}
+```
+
 ---
 
 ## Installation in Containers and Devcontainers
