@@ -873,15 +873,18 @@ func parseCORSOrigins(raw string) []string {
 func runExport(args []string, out io.Writer, errOut io.Writer) int {
 	var cf commonFlags
 	var outPath string
+	var includePrefix string
 	fs := flag.NewFlagSet("export", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	registerCommonFlags(fs, &cf, "text")
 	fs.StringVar(&outPath, "out", "", "destination bundle path (default <repo>.ggctx.tar.gz)")
+	fs.StringVar(&includePrefix, "include", "", "include only files matching this repository-relative path prefix")
 	reordered := reorderFlagsBeforeArgs(args, map[string]bool{
 		"config":  true,
 		"workers": true,
 		"format":  true,
 		"out":     true,
+		"include": true,
 	})
 	if err := fs.Parse(reordered); err != nil {
 		return 2
@@ -914,7 +917,9 @@ func runExport(args []string, out io.Writer, errOut io.Writer) int {
 		_, _ = fmt.Fprintf(errOut, "resolve output path: %v\n", err)
 		return 1
 	}
-	meta, err := storage.ExportBundle(storeDir, filepath.Base(absRoot), absOut)
+	meta, err := storage.ExportBundleWithOptions(storeDir, filepath.Base(absRoot), absOut, storage.BundleExportOptions{
+		IncludePrefix: includePrefix,
+	})
 	if err != nil {
 		_, _ = fmt.Fprintf(errOut, "export bundle failed: %v\n", err)
 		return 1
@@ -1012,7 +1017,7 @@ Commands:
   watch [path] [--http addr]   Watch repository changes and serve/update live graph
   query <tool> [args]          Run an MCP tool query against the indexed graph
   stats <path> [--lang] [--audit]  Display index statistics without tree-sitter overhead
-  export [path] [--out file]   Export index + manifest to a portable .ggctx.tar.gz bundle
+  export [path] [--out file] [--include prefix]   Export index + manifest to a portable .ggctx.tar.gz bundle
   import <bundle> [path]       Import a portable bundle into .ggctx/index.ggctx
   clean [path]                 Remove index artifacts from the store directory
   doctor [path]                Validate config, ignore files, snapshot integrity, and print MCP snippet
