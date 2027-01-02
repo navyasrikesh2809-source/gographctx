@@ -978,3 +978,173 @@ def validate(url: str):
 		t.Fatalf("expected InvalidURL() to resolve to subclass node exceptions::InvalidURL; resolved=%+v", resByFile["urls.py"].Resolved)
 	}
 }
+
+func TestPythonDynamicReceiverAndFrameworkCallGuards(t *testing.T) {
+	mgr, err := treesitter.NewManager()
+	if err != nil {
+		t.Fatalf("treesitter.NewManager: %v", err)
+	}
+	defer mgr.Close()
+
+	reg := parser.NewRegistry()
+	if _, err := parserlang.RegisterPython(reg, mgr); err != nil {
+		t.Fatalf("RegisterPython: %v", err)
+	}
+	coord, err := parser.NewCoordinator(reg, parser.CoordinatorConfig{DeterministicSort: true})
+	if err != nil {
+		t.Fatalf("NewCoordinator: %v", err)
+	}
+	batch, err := coord.ParseFiles(context.Background(), []parser.FileInput{
+		{
+			Path: "models.py",
+			Source: []byte(`class Body:
+    def read(self):
+        return ""
+
+class Request:
+    def __init__(self):
+        self.body = Body()
+
+class Adapter:
+    def send(self):
+        pass
+
+class Session:
+    def get_adapter(self) -> Adapter:
+        return Adapter()
+
+class Base:
+    def commit(self):
+        pass
+
+class Child(Base):
+    pass
+
+class Other:
+    def read(self):
+        pass
+
+class EmptyRequest:
+    def __init__(self):
+        self.body = None
+`),
+		},
+		{
+			Path: "caller.py",
+			Source: []byte(`from models import Child, EmptyRequest, Request, Session
+
+def run():
+    prep = Request()
+    prep.body.read()
+    session = Session()
+    session.get_adapter().send()
+    child = Child()
+    child.commit()
+    empty = EmptyRequest()
+    empty.body.read()
+    unknown = object()
+    unknown.read()
+`),
+		},
+		{
+			Path: "deps.py",
+			Source: []byte(`def get_db():
+    return None
+`),
+		},
+		{
+			Path: "fake_fastapi.py",
+			Source: []byte(`from mylib import Depends
+from deps import get_db
+
+def route(db=Depends(get_db)):
+    return db
+`),
+		},
+		{
+			Path: "views.py",
+			Source: []byte(`def home():
+    return "home"
+`),
+		},
+		{
+			Path: "urls.py",
+			Source: []byte(`from django.urls import path
+from views import home
+
+urlpatterns = [path("/", home)]
+`),
+		},
+	})
+	if err != nil || len(batch.Errors) > 0 {
+		t.Fatalf("ParseFiles failed: err=%v errs=%v", err, batch.Errors)
+	}
+
+	g := graph.New()
+	for _, pf := range batch.Files {
+		if err := resolverlang.AddParsedFileToGraph(g, pf); err != nil {
+			t.Fatalf("AddParsedFileToGraph(%q): %v", pf.Path, err)
+		}
+	}
+	rr := resolver.NewRegistry()
+	rr.MustRegister(resolverlang.NewPythonResolver())
+
+	resByFile := make(map[string]*resolver.FileResolution, len(batch.Files))
+	g.View(func(v *graph.ReadView) {
+		rc := &resolver.ResolutionContext{View: v, NameIndex: batch.NameIndex}
+		rc.IndexFiles(batch.Files)
+		for _, pf := range batch.Files {
+			fr, err := rr.ResolveFile(context.Background(), pf, rc)
+			if err != nil {
+				t.Fatalf("ResolveFile(%q): %v", pf.Path, err)
+			}
+			resByFile[pf.Path] = fr
+		}
+	})
+
+	caller := resByFile["caller.py"]
+	if caller == nil {
+		t.Fatal("missing caller.py resolution")
+	}
+	want := map[uint32]struct {
+		target string
+		tier   graph.ResolutionTier
+	}{
+		5: {"models::Body::read", resolver.TierReceiverType},
+		7: {"models::Adapter::send", resolver.TierReceiverType},
+		9: {"models::Base::commit", resolver.TierReceiverType},
+	}
+	for _, call := range caller.Resolved {
+		if expected, ok := want[call.Line]; ok {
+			if call.TargetQName != expected.target || call.Tier != expected.tier || call.EdgeKind != graph.EdgeCalls {
+				t.Errorf("line %d: got %+v, want %s at %s/CALLS", call.Line, call, expected.target, expected.tier)
+			}
+			delete(want, call.Line)
+		}
+		if call.Line == 11 || call.Line == 13 {
+			t.Errorf("look-alike receiver at line %d must not resolve: %+v", call.Line, call)
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("missing chained/inherited calls: %+v; resolved=%+v unresolved=%+v", want, caller.Resolved, caller.Unresolved)
+	}
+
+	for _, file := range []string{"fake_fastapi.py", "urls.py"} {
+		fr := resByFile[file]
+		if fr == nil {
+			t.Fatalf("missing %s resolution", file)
+		}
+		for _, call := range fr.Resolved {
+			if call.TargetQName == "deps::get_db" || call.TargetQName == "views::home" {
+				if call.EdgeKind != graph.EdgeLikelyCalls || call.Tier != resolver.TierTypeNarrowed {
+					t.Errorf("%s must not promote framework callback references to CALLS: %+v", file, call)
+				}
+			}
+		}
+	}
+	for _, call := range resByFile["fake_fastapi.py"].Resolved {
+		if call.TargetQName == "deps::get_db" {
+			t.Errorf("non-FastAPI Depends look-alike must not infer get_db: %+v", call)
+		}
+	}
+}
